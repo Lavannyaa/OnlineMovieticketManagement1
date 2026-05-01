@@ -1,0 +1,9 @@
+package com.movieticket.service;
+
+// Same interface as original IAdminOperations
+public interface IAdminOperations {
+    void manageMovies();
+    void manageTheatres();
+    void manageShows();
+    void viewReports();
+}

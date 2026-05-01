@@ -1,0 +1,221 @@
+package com.movieticket.service;
+
+import com.movieticket.exception.CustomException;
+import com.movieticket.exception.ResourceNotFoundException;
+import com.movieticket.model.*;
+import com.movieticket.repository.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class MovieTicketService implements IAdminOperations {
+
+    @Autowired private MovieRepository movieRepo;
+    @Autowired private TheatreRepository theatreRepo;
+    @Autowired private ShowRepository showRepo;
+    @Autowired private CustomerRepository customerRepo;
+    @Autowired private BookingRepository bookingRepo;
+    @Autowired private PaymentRepository paymentRepo;
+    @Autowired private ReviewRepository reviewRepo;
+
+    // ===================== ADMIN LOGIN =====================
+    // Same as original Main.java case 3: aUser.equals("admin") && aPass.equals("admin123")
+    public boolean adminLogin(String username, String password) {
+        return "admin".equals(username) && "admin123".equals(password);
+    }
+
+    // ===================== ADMIN - ADD MOVIE =====================
+    // Same as original Admin.addMovie()
+    public Movie addMovie(Movie movie) {
+        if (movie.getMovieName() == null || movie.getMovieName().isEmpty())
+            throw new CustomException("Movie name cannot be empty!");
+        if (movie.getDuration() <= 0)
+            throw new CustomException("Duration must be greater than 0!");
+        return movieRepo.save(movie);
+    }
+
+    // ===================== ADMIN - ADD THEATRE =====================
+    // Same as original Admin.addTheatre()
+    public Theatre addTheatre(Theatre theatre) {
+        if (theatre.getTheatreName() == null || theatre.getTheatreName().isEmpty())
+            throw new CustomException("Theatre name cannot be empty!");
+        return theatreRepo.save(theatre);
+    }
+
+    // ===================== ADMIN - ADD SHOW =====================
+    // Same as original Admin.addShow() with seat/movie/theatre validation
+    public Show addShow(Show show) {
+        if (show.getTotalSeats() <= 0 || show.getTotalSeats() > 100)
+            throw new CustomException("Invalid seat count! Max allowed is 100.");
+        if (!movieRepo.existsById(show.getMovieId()))
+            throw new CustomException("Movie ID not found!");
+        if (!theatreRepo.existsById(show.getTheatreId()))
+            throw new CustomException("Theatre ID not found!");
+        return showRepo.save(show);
+    }
+
+    // ===================== VIEW MOVIES =====================
+    // Same as original app.viewMovies()
+    public List<Movie> viewMovies() {
+        return movieRepo.findAll();
+    }
+
+    // ===================== VIEW THEATRES =====================
+    // Same as original app.viewTheatres()
+    public List<Theatre> viewTheatres() {
+        return theatreRepo.findAll();
+    }
+
+    // ===================== VIEW SHOWS =====================
+    // Same as original app.viewShows()
+    public List<Show> viewShows() {
+        return showRepo.findAll();
+    }
+
+    // ===================== REGISTER =====================
+    // Same as original app.registerUser()
+    public Customer register(Customer customer) {
+        if (customer.getUsername() == null || customer.getUsername().isEmpty())
+            throw new CustomException("Username cannot be empty!");
+        if (customer.getPassword() == null || customer.getPassword().isEmpty())
+            throw new CustomException("Password cannot be empty!");
+        if (customerRepo.existsByUsername(customer.getUsername()))
+            throw new CustomException("Username already exists: " + customer.getUsername());
+        return customerRepo.save(customer);
+    }
+
+    // ===================== LOGIN =====================
+    // Same as original app.userLogin()
+    public Customer login(String username, String password) {
+        return customerRepo.findByUsernameAndPassword(username, password)
+                .orElseThrow(() -> new CustomException("Invalid login!"));
+    }
+
+    // ===================== BOOK TICKETS =====================
+    // Same as original app.bookTickets()
+    // seats = list of {row, col} pairs
+    public Booking bookTickets(int customerId, int showId, List<Map<String, Integer>> seatList) {
+        Customer customer = customerRepo.findById(customerId)
+                .orElseThrow(() -> new CustomException("Customer not found!"));
+
+        Show show = showRepo.findById(showId)
+                .orElseThrow(() -> new ResourceNotFoundException("Show ID not found!"));
+
+        int count = seatList.size();
+        StringBuilder seatNums = new StringBuilder();
+
+        for (Map<String, Integer> seat : seatList) {
+            int row = seat.get("row") - 1;
+            int col = seat.get("col") - 1;
+
+            // Same bookSeat logic as original
+            if (!show.bookSeat(row, col)) {
+                throw new CustomException("Seat already booked or invalid at Row " + (row+1) + " Col " + (col+1));
+            }
+            seatNums.append((row + 1) * 10 + (col + 1)).append(" ");
+        }
+
+        // Save updated seat map
+        showRepo.save(show);
+
+        double total = count * show.getTicketPrice();
+
+        Booking booking = new Booking(customerId, showId, count, total);
+        booking.setSeatNumbers(seatNums.toString().trim());
+        Booking saved = bookingRepo.save(booking);
+
+        // Update customer booking count same as original
+        customer.setTotalBookings(customer.getTotalBookings() + 1);
+        customerRepo.save(customer);
+
+        return saved;
+    }
+
+    // ===================== CANCEL BOOKING =====================
+    // Same as original app.cancelBooking()
+    public Booking cancelBooking(int bookingId) {
+        Booking booking = bookingRepo.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking ID not found: " + bookingId));
+        booking.cancelBooking(); // same cancelBooking() method
+        return bookingRepo.save(booking);
+    }
+
+    // ===================== VIEW BOOKING HISTORY =====================
+    // Same as original app.viewBookingHistory()
+    public List<Booking> viewBookingHistory(int customerId) {
+        return bookingRepo.findByCustomerId(customerId);
+    }
+
+    // All bookings (admin report) - same as original Admin.viewReports()
+    public List<Booking> getAllBookings() {
+        return bookingRepo.findAll();
+    }
+
+    // ===================== MAKE PAYMENT =====================
+    // Same as original app.makePayment()
+    public Payment makePayment(int bookingId, int customerId, String paymentMethod) {
+        Booking booking = bookingRepo.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking ID not found!"));
+
+        Customer customer = customerRepo.findById(customerId)
+                .orElseThrow(() -> new CustomException("Customer not found!"));
+
+        Payment payment = new Payment(bookingId, customerId, booking.getTotalAmount());
+        payment.setPaymentMethod(paymentMethod);
+
+        // Same processPayment logic as original
+        boolean success = payment.processPayment(customer);
+        if (!success) throw new CustomException("Payment Failed! Insufficient wallet balance.");
+
+        // Save updated wallet if wallet payment
+        customerRepo.save(customer);
+
+        return paymentRepo.save(payment);
+    }
+
+    // ===================== ADD REVIEW =====================
+    // Same as original app.addReview()
+    public Review addReview(int customerId, int movieId, int rating, String comment) {
+        if (rating < 1 || rating > 5)
+            throw new CustomException("Rating must be between 1 and 5!");
+
+        Movie movie = movieRepo.findById(movieId)
+                .orElseThrow(() -> new ResourceNotFoundException("Movie ID not found!"));
+
+        Review review = new Review(customerId, movieId, rating);
+        review.addComment(comment);
+        reviewRepo.save(review);
+
+        // Recalculate and update movie average rating
+        List<Review> allReviews = reviewRepo.findByMovieId(movieId);
+        double avg = allReviews.stream()
+                .mapToInt(r -> r.getRating())
+                .average()
+                .orElse(0.0);
+        // Store as out of 10 (multiply by 2)
+        movie.setRating(Math.round(avg * 2.0 * 10.0) / 10.0);
+        movieRepo.save(movie);
+
+        return review;
+    }
+
+    // Get reviews by movie
+    public List<Review> getReviewsByMovie(int movieId) {
+        return reviewRepo.findByMovieId(movieId);
+    }
+
+    // Get show with seat map
+    public Show getShow(int showId) {
+        return showRepo.findById(showId)
+                .orElseThrow(() -> new ResourceNotFoundException("Show not found!"));
+    }
+
+    // IAdminOperations - same stub messages as original
+    @Override public void manageMovies() { System.out.println("Use Admin API to manage movies."); }
+    @Override public void manageTheatres() { System.out.println("Use Admin API to manage theatres."); }
+    @Override public void manageShows() { System.out.println("Use Admin API to manage shows."); }
+    @Override public void viewReports() { System.out.println("Use Admin API to view reports."); }
+}
